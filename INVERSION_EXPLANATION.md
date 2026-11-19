@@ -6,17 +6,18 @@ This document details the **4D Analytical Inversion** system implemented in FLAN
 
 ---
 
-## 0. Approach Selector (NEW in v0.6.0)
+## 0. Approach Selector (Updated in v0.8.0)
 
-FLAN now supports an explicit `approach` selector in the `&inversion_config` namelist:
+FLAN supports an explicit `approach` selector in the `&inversion_config` namelist:
 
 | `approach` | Description | State x | H matrix | x_a default |
 |---|---|---|---|---|
 | `surface_stilt` | STILT ichem=8 footprints × prior flux | Scaling factors | footprint × prior | 1.0 |
 | `surface_hysplit` | Standard HYSPLIT sensitivity at surface × prior flux | Scaling factors | footprint × prior | 1.0 |
 | `3d_strato` | Transfer coefficient matrix for SAI/volcanic detection | Emission mass [kg] | footprint (raw) | 0.0 |
+| `tabular_rts` | Exact $O(T m^3)$ Rauch-Tung-Striebel smoother for multi-year tabular receptor-sector CSVs | Scaling factors (`scaling_ar1`) or fluxes (`flux_rw`) | tabular $M \times \text{FC}$ or $K \times \text{FC}$ | 1.0 / $E_1$ |
 
-Usage in `namelists/config.nml`:
+Usage in `namelists/config.nml` (or pass any custom namelist via `flan path/to/config.nml`):
 
 ```
 &inversion_config

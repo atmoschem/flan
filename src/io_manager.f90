@@ -7,7 +7,8 @@ module io_manager
   implicit none
 
   ! CORRECT: Make both subroutines public
-  public :: write_1d_netcdf, write_2d_netcdf, write_3d_netcdf, read_1d_netcdf, read_2d_netcdf, read_3d_netcdf
+  public :: write_1d_netcdf, write_2d_netcdf, write_3d_netcdf, write_4d_netcdf, &
+            read_1d_netcdf, read_2d_netcdf, read_3d_netcdf
   public :: read_4d_netcdf, inquire_ndims
   public :: example_csv_reader
   public :: logical_to_string, write_1d_text
@@ -124,6 +125,46 @@ contains
     status = nf90_close(ncid)
     call check(status)
   end subroutine write_3d_netcdf
+
+
+  subroutine write_4d_netcdf(filename, data_matrix, varname)
+    character(len=*), intent(in) :: filename
+    real(wp),  intent(in) :: data_matrix(:,:,:,:)
+    character(len=*), intent(in) :: varname
+
+    integer :: ncid, dim1_id, dim2_id, dim3_id, dim4_id, var_id
+    integer :: status
+    integer :: dim1_size, dim2_size, dim3_size, dim4_size
+
+    dim1_size = size(data_matrix, 1)
+    dim2_size = size(data_matrix, 2)
+    dim3_size = size(data_matrix, 3)
+    dim4_size = size(data_matrix, 4)
+
+    status = nf90_create(filename, nf90_clobber, ncid)
+    call check(status)
+
+    status = nf90_def_dim(ncid, "dim1", dim1_size, dim1_id)
+    call check(status)
+    status = nf90_def_dim(ncid, "dim2", dim2_size, dim2_id)
+    call check(status)
+    status = nf90_def_dim(ncid, "dim3", dim3_size, dim3_id)
+    call check(status)
+    status = nf90_def_dim(ncid, "dim4", dim4_size, dim4_id)
+    call check(status)
+
+    status = nf90_def_var(ncid, varname, nf90_double, [dim1_id, dim2_id, dim3_id, dim4_id], var_id)
+    call check(status)
+
+    status = nf90_enddef(ncid)
+    call check(status)
+
+    status = nf90_put_var(ncid, var_id, data_matrix)
+    call check(status)
+
+    status = nf90_close(ncid)
+    call check(status)
+  end subroutine write_4d_netcdf
 
 
   subroutine read_1d_netcdf(filename, data_matrix, varname)
