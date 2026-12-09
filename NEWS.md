@@ -2,6 +2,28 @@ NEWS
 
 ===========
 
+### flan 0.9.0 (Release date: 2026-12-09)
+
+- Added modular inversion solver architecture (`src/inversion_solvers.f90`,
+  `src/kronecker_ops.f90`, `src/lapack_wrappers.f90`) selectable via
+  `solver_method` in `&inversion_config`:
+  - `cholesky`: LAPACK `dpotrf`/`dpotrs`/`dtrsm` direct solver replacing explicit
+    matrix inversion of `S`.
+  - `pcg`: Matrix-free Preconditioned Conjugate Gradient with sparse CSR/CSC `H`,
+    Jacobi preconditioner, and OpenMP-parallel Hutchinson uncertainty probing
+    (`n_probes`).
+  - `low_rank`: Truncated Kronecker eigendecomposition (`dsyevd`) with $O(r^3)$
+    Woodbury subspace solve and exact low-rank posterior variance diagonals.
+  - `seq_kalman`: Sequential mini-batch Kalman smoother with 5th-order
+    Gaspari-Cohn temporal covariance localization.
+- Added optional Gauss-Newton log-normal non-negative flux transform
+  (`use_lognormal = .true.`) wrapping all linear solvers.
+- Parallelized Kronecker products, sparse `H`/`H^T` matrix-vector products, and
+  Hutchinson/low-rank variance loops with OpenMP.
+- Added unit test suite (`test/test_solvers.f90`) verifying all solvers against
+  the exact analytical posterior state, variance, and chi-square on the
+  7-receptor Denver test case.
+
 ### flan 0.8.0 (Release date: 2026-11-18)
 
 - Added `approach = 'tabular_rts'` with exact $O(T m^3)$ Rauch-Tung-Striebel

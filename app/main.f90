@@ -1,12 +1,12 @@
 program main
   use iso_fortran_env, only: wp => real64
   use netcdf
-  use linear_algebra, only: invert_matrix, diag
   use io_manager, only: write_1d_netcdf, write_2d_netcdf, &
        write_3d_netcdf, write_4d_netcdf, read_1d_netcdf, read_2d_netcdf, &
        read_3d_netcdf, read_4d_netcdf, inquire_ndims, &
        example_csv_reader, logical_to_string, write_1d_text
   use tabular_driver, only: run_tabular_rts_inversion
+  use inversion_solvers, only: solver_config_t, solver_result_t, run_inversion_solver
 
   implicit none
 
@@ -45,6 +45,20 @@ program main
   character(len=32)  :: approach              = "surface_stilt" ! 'surface_stilt' | 'surface_hysplit' | '3d_strato' | 'tabular_rts'
   integer            :: surface_layer_index   = 1
 
+  ! --- Modular Solver Namelist Variables (&inversion_config) ---
+  character(len=32)  :: solver_method         = "cholesky"      ! 'cholesky' | 'pcg' | 'low_rank' | 'seq_kalman'
+  real(wp)           :: pcg_tol               = 1.0e-8_wp
+  integer            :: pcg_max_iter          = 500
+  integer            :: n_probes              = 64
+  integer            :: low_rank_ks           = 0
+  integer            :: low_rank_kt           = 0
+  real(wp)           :: low_rank_energy       = 0.99_wp
+  integer            :: seq_batch_size        = 50
+  real(wp)           :: seq_loc_radius        = 0.0_wp
+  logical            :: use_lognormal         = .false.
+  integer            :: gn_max_iter           = 10
+  real(wp)           :: gn_tol                = 1.0e-5_wp
+
   ! --- Tabular RTS Namelist Variables (approach = 'tabular_rts') ---
   character(len=512) :: tabular_csv           = ""
   character(len=512) :: fc_csv                = ""
@@ -70,16 +84,15 @@ program main
   real(wp), dimension(:),       allocatable :: lats, lons
   real(wp), dimension(:,:,:),   allocatable :: prior_in
   real(wp), dimension(:,:),     allocatable :: B_s, B_t
-  real(wp), dimension(:,:),     allocatable :: BHt
-  real(wp), dimension(:,:),     allocatable :: V_in, V_out
-  real(wp), dimension(:),       allocatable :: hsp, r_diag, d_prior
-  real(wp), dimension(:,:),     allocatable :: r_mat, h_mat
+  real(wp), dimension(:),       allocatable :: hsp, r_diag
+  real(wp), dimension(:,:),     allocatable :: h_mat
   real(wp), dimension(:),       allocatable :: xa, x_post
-  real(wp), dimension(:,:),     allocatable :: gain_k, s_mat
   real(wp), dimension(:,:),     allocatable :: sf_map
   real(wp), dimension(:,:,:),   allocatable :: post_flux, sf_map_3d, post_sd_3d
   real(wp), dimension(:,:,:,:), allocatable :: state_4d, post_sd_4d
   real(wp), dimension(:),       allocatable :: post_var, post_sd
+  type(solver_config_t)                     :: solver_cfg
+  type(solver_result_t)                     :: solver_res
 
   integer :: n_grid, n_obs, n_time, n_time_blocks, n_state
   integer :: foot_ndims, n_alt, nx, ny, n_horiz
@@ -98,7 +111,9 @@ program main
   namelist /model_config/ add_bg, obs_err_sd, model_err_sd, prior_err_sd, &
        spatial_correlation_len, vertical_correlation_len, temporal_correlation_len, &
        time_resolution_hours, coord_units, use_prior_sf, prior_sf_path, surface_layer_index
-  namelist /inversion_config/ approach
+  namelist /inversion_config/ approach, solver_method, pcg_tol, pcg_max_iter, &
+       n_probes, low_rank_ks, low_rank_kt, low_rank_energy, &
+       seq_batch_size, seq_loc_radius, use_lognormal, gn_max_iter, gn_tol
   namelist /tabular_config/ tabular_csv, fc_csv, fc_col, hq_params_csv, &
        obs_prefix, receptor_list, sector_list, prior_unit_scale, drop_feb29, &
        state_mode, obs_rel_err, auto_calibrate_chi2, use_bias_state, &
@@ -133,6 +148,8 @@ program main
   close(10)
 
   print *, "inversion_config: approach: " // trim(approach)
+  print *, "inversion_config: solver_method: " // trim(solver_method)
+  print *, "inversion_config: use_lognormal: " // logical_to_string(use_lognormal)
 
   ! ==================== BRANCH 1: TABULAR RTS MODE ====================
   if (trim(approach) == 'tabular_rts') then
@@ -364,9 +381,7 @@ program main
     end if
     r_diag(i) = obs_sd_i**2 + model_err_sd**2
   end do
-  allocate(r_mat(n_obs, n_obs))
-  r_mat = diag(r_diag)
-  print *, "R matrix dimensions (n_obs, n_obs): ", shape(r_mat)
+  print *, "R diagonal length (n_obs): ", n_obs
   print *, "R diagonal (first 5 elements): ", r_diag(1:min(5, n_obs))
 
   ! 5c Kalman Inversion (Implicit Kronecker)
@@ -429,33 +444,32 @@ program main
     end do
   end do
 
-  allocate(BHt(n_state, n_obs))
-  BHt = 0.0_wp
-  print *, "--- Step 3: Implicit Kronecker Multiplication (B * H^T) ---"
-  allocate(V_in(n_grid, n_time_blocks))
-  allocate(V_out(n_grid, n_time_blocks))
+  ! 5c Modular Inversion Solver
+  solver_cfg%method          = solver_method
+  solver_cfg%pcg_tol         = pcg_tol
+  solver_cfg%pcg_max_iter    = pcg_max_iter
+  solver_cfg%n_probes        = n_probes
+  solver_cfg%low_rank_ks     = low_rank_ks
+  solver_cfg%low_rank_kt     = low_rank_kt
+  solver_cfg%low_rank_energy = low_rank_energy
+  solver_cfg%seq_batch_size  = seq_batch_size
+  solver_cfg%seq_loc_radius  = seq_loc_radius
+  solver_cfg%temp_corr_len   = temporal_correlation_len
+  solver_cfg%time_res_hours  = time_resolution_hours
+  solver_cfg%use_lognormal   = use_lognormal
+  solver_cfg%gn_max_iter     = gn_max_iter
+  solver_cfg%gn_tol          = gn_tol
+  solver_cfg%verbose         = .true.
 
-  do i = 1, n_obs
-    V_in  = reshape(h_mat(i, :), shape(V_in))
-    V_out = matmul(B_s, matmul(V_in, B_t))
-    BHt(:, i) = reshape(V_out, [n_state])
-  end do
-  print *, "B * H^T computed."
+  print *, "--- Step 3-5: Running Modular Inversion Solver (" // trim(solver_method) // ") ---"
+  call run_inversion_solver(h_mat, B_s, B_t, r_diag, receptor_gas, receptor_bg, xa, add_bg, &
+                            solver_cfg, solver_res)
 
-  allocate(s_mat(n_obs, n_obs))
-  print *, "--- Step 4: Solving Inversion (S Matrix & Kalman Gain) ---"
-  s_mat = matmul(h_mat, BHt) + r_mat
-  print *, "S matrix dimensions (n_obs, n_obs): ", shape(s_mat)
-  call invert_matrix(s_mat)
+  allocate(x_post(n_state), post_var(n_state), post_sd(n_state))
+  x_post   = solver_res%x_post
+  post_var = solver_res%post_var
+  post_sd  = solver_res%post_sd
 
-  allocate(gain_k(n_state, n_obs))
-  gain_k = matmul(BHt, s_mat)
-  print *, "Kalman Gain K dimensions (n_state, n_obs): ", shape(gain_k)
-
-  allocate(d_prior(n_obs), x_post(n_state))
-  d_prior = receptor_gas - hsp
-  print *, "--- Step 5: Updating Posterior State ---"
-  x_post = xa + matmul(gain_k, d_prior)
   print *, "Posterior state x_post size: ", size(x_post)
   print *, "Posterior state range: ", minval(x_post), " to ", maxval(x_post)
   print *, "Average posterior state: ", sum(x_post) / real(n_state, wp)
@@ -506,16 +520,9 @@ program main
     end if
   end if
 
-  ! 5e Posterior Uncertainty
+  ! 5e Posterior Uncertainty (computed by modular inversion solver)
   print *, "---------------------------------------------------"
-  print *, "Calculating Posterior Uncertainty..."
-  allocate(post_var(n_state), post_sd(n_state))
-  post_var = prior_err_sd**2
-  do i = 1, n_state
-    post_var(i) = post_var(i) - dot_product(gain_k(i, :), BHt(i, :))
-  end do
-  where (post_var < 0.0_wp) post_var = 0.0_wp
-  post_sd = sqrt(post_var)
+  print *, "Saving Posterior Uncertainty..."
   print *, "Posterior SD range: ", minval(post_sd), maxval(post_sd)
   print *, "Prior SD was: ", prior_err_sd
 
@@ -541,40 +548,21 @@ program main
     call write_2d_netcdf(post_unc_2d_filename, sf_map, "posterior_uncertainty")
   end if
 
-  ! --- Step 7: Chi-Square Diagnostic (FIXED: exact J_total = d^T S^{-1} d, zero stack arrays!) ---
+  ! --- Step 7: Chi-Square Diagnostic (computed by modular inversion solver) ---
   print *, "---------------------------------------------------"
-  print *, "Calculating Chi-Square Diagnostic..."
-  block
-    real(wp) :: cost_obs, cost_prior, chi2_total
-    real(wp), allocatable :: residual_y(:)
+  print *, "Chi-Square Diagnostic Results:"
+  print *, "  Observations (n_obs):       ", n_obs
+  print *, "  State Vector (n_state):      ", n_state
+  print *, "  Observation Cost (J_obs):   ", solver_res%cost_obs
+  print *, "  Prior Cost (J_prior):       ", solver_res%cost_prior
+  print *, "  Total Cost (J_total):       ", solver_res%chi2_total
+  print *, "  Reduced Chi-Square (avg):   ", solver_res%chi2_red
+  print *, "    (Ideally close to 1.0)"
 
-    allocate(residual_y(n_obs))
-    if (add_bg) then
-      residual_y = receptor_gas - (matmul(h_mat, x_post) + receptor_bg)
-    else
-      residual_y = receptor_gas - matmul(h_mat, x_post)
-    end if
-
-    cost_obs = sum((residual_y**2) / r_diag)
-    ! Exact Bayesian identity at MAP: J_total = (y - H*xa - bg)^T (H B H^T + R)^{-1} (y - H*xa - bg)
-    ! Uses already-inverted s_mat with zero stack allocation and zero extra O(n^3) inversions!
-    chi2_total = dot_product(d_prior, matmul(s_mat, d_prior))
-    cost_prior = max(chi2_total - cost_obs, 0.0_wp)
-
-    print *, "Chi-Square Diagnostic Results:"
-    print *, "  Observations (n_obs):       ", n_obs
-    print *, "  State Vector (n_state):      ", n_state
-    print *, "  Observation Cost (J_obs):   ", cost_obs
-    print *, "  Prior Cost (J_prior):       ", cost_prior
-    print *, "  Total Cost (J_total):       ", chi2_total
-    print *, "  Reduced Chi-Square (avg):   ", chi2_total / real(n_obs, wp)
-    print *, "    (Ideally close to 1.0)"
-
-    if (chi2_total / real(n_obs, wp) > 2.0_wp) then
-      print *, "  WARNING: Chi-Square high. Your errors (R or B) may be underestimated."
-    else if (chi2_total / real(n_obs, wp) < 0.5_wp) then
-      print *, "  WARNING: Chi-Square low. Your errors (R or B) may be overestimated."
-    end if
-  end block
+  if (solver_res%chi2_red > 2.0_wp) then
+    print *, "  WARNING: Chi-Square high. Your errors (R or B) may be underestimated."
+  else if (solver_res%chi2_red < 0.5_wp) then
+    print *, "  WARNING: Chi-Square low. Your errors (R or B) may be overestimated."
+  end if
 
 end program main

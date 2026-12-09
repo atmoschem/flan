@@ -32,7 +32,19 @@
 /
 
 &inversion_config
-   approach = 'surface_stilt'   ! 'surface_stilt' | 'surface_hysplit' | '3d_strato'
+   approach = 'surface_stilt'   ! 'surface_stilt' | 'surface_hysplit' | '3d_strato' | 'tabular_rts'
+   solver_method = 'cholesky'   ! 'cholesky' | 'pcg' | 'low_rank' | 'seq_kalman'
+   pcg_tol = 1.0e-8             ! PCG relative residual tolerance
+   pcg_max_iter = 500           ! PCG maximum iterations
+   n_probes = 64                ! Hutchinson probes for PCG posterior uncertainty
+   low_rank_ks = 0              ! Top spatial eigenpairs (0 = auto via low_rank_energy)
+   low_rank_kt = 0              ! Top temporal eigenpairs (0 = auto via low_rank_energy)
+   low_rank_energy = 0.99       ! Cumulative variance threshold for auto low-rank selection
+   seq_batch_size = 50          ! Mini-batch size for sequential Kalman smoother
+   seq_loc_radius = 0.0         ! Temporal localization radius in hours (0 = auto 3*temp_corr, <0 = unlocalized)
+   use_lognormal = .false.      ! Enable Gauss-Newton log-normal non-negative flux transform
+   gn_max_iter = 10             ! Maximum Gauss-Newton outer iterations
+   gn_tol = 1.0e-5              ! Gauss-Newton relative step tolerance
 /
 
 &test_config

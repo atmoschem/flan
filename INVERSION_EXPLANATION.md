@@ -32,6 +32,41 @@ For `3d_strato`:
 - Prior x_a defaults to 0 (zero emission prior)
 - See `namelists/config_sai.nml` for a complete SAI inverter configuration
 
+---
+
+## 0b. Modular Inversion Solvers (Added in v0.9.0)
+
+FLAN provides a modular solver engine (`src/inversion_solvers.f90`, `src/kronecker_ops.f90`, `src/lapack_wrappers.f90`) selectable via `solver_method` in `&inversion_config`:
+
+| `solver_method` | Algorithm | Complexity / Memory | Posterior Uncertainty | Best For |
+|---|---|---|---|---|
+| `cholesky` *(default)* | LAPACK Cholesky (`dpotrf` + `dpotrs` + `dtrsm`), no explicit $\mathbf{S}^{-1}$ | $O(n_{\text{obs}}^3)$, forms $\mathbf{S}$ | Exact $\text{diag}(\mathbf{B} - \mathbf{Z}^T\mathbf{Z})$ | Small–moderate $n_{\text{obs}}$ ($\le 5{,}000$) |
+| `pcg` | Matrix-free Preconditioned Conjugate Gradient with sparse CSR/CSC $\mathbf{H}$ and Jacobi preconditioner | $O(k \cdot \text{nnz}(\mathbf{H}))$, never forms $\mathbf{S}$ or $\mathbf{B}\mathbf{H}^T$ | OpenMP-parallel Hutchinson / Rademacher probing (`n_probes`) | Large $n_{\text{obs}}$ (e.g., satellite retrievals $> 10{,}000$) |
+| `low_rank` | Independent `dsyevd` eigendecompositions of $\mathbf{B}_s, \mathbf{B}_t$ + $r \times r$ Woodbury solve ($r = k_s k_t$) | $O(r^3)$, never forms $\mathbf{S}$ or $\mathbf{U}$ | Exact low-rank diagonal $\text{diag}(\mathbf{U}\mathbf{A}_r^{-1}\mathbf{U}^T)$ + unresolved prior tail | Very large $n_{\text{obs}}$ and smooth prior covariances |
+| `seq_kalman` | Sequential mini-batch Kalman smoother with 5th-order Gaspari-Cohn temporal localization | Linear $O(T)$ in duration, sliding-window memory | Exact sequential Cholesky variance reduction | Long multi-week / multi-month gridded inversions |
+
+### Optional Log-Normal / Non-Negative Flux Transform (`use_lognormal = .true.`)
+Wraps any of the four linear solvers in a Gauss-Newton MAP loop optimizing $u = \ln(x / x_a)$ with linearized Jacobian $\mathbf{J}_k = \mathbf{H}\,\text{diag}(\mathbf{x}^{(k)})$ so posterior scaling factors remain strictly positive ($x_{\text{post}} = x_a \exp(u) > 0$), mapping posterior uncertainty back via the delta method ($\sigma_x = x_{\text{post}}\sigma_u$).
+
+### Namelist Configuration (`&inversion_config`)
+```fortran
+&inversion_config
+   approach = 'surface_stilt'
+   solver_method = 'cholesky'   ! 'cholesky' | 'pcg' | 'low_rank' | 'seq_kalman'
+   pcg_tol = 1.0e-8             ! PCG relative residual tolerance
+   pcg_max_iter = 500           ! PCG max iterations
+   n_probes = 64                ! Hutchinson probes for PCG uncertainty
+   low_rank_ks = 0              ! Top spatial eigenpairs (0 = auto via low_rank_energy)
+   low_rank_kt = 0              ! Top temporal eigenpairs (0 = auto via low_rank_energy)
+   low_rank_energy = 0.99       ! Cumulative variance threshold for auto low-rank
+   seq_batch_size = 50          ! Mini-batch size for seq_kalman
+   seq_loc_radius = 0.0         ! Localization radius in hours (0 = 3*temp_corr, <0 = unlocalized)
+   use_lognormal = .false.      ! Gauss-Newton log-normal non-negative flux transform
+   gn_max_iter = 10             ! Max Gauss-Newton outer iterations
+   gn_tol = 1.0e-5              ! Gauss-Newton relative step tolerance
+/
+```
+
 ## 1. Theoretical Foundation
 
 The model solves for the "true" state of emissions by optimizing the match between observed atmospheric concentrations and modeled transport, subject to prior constraints.

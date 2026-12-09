@@ -1,5 +1,5 @@
 name = "flan"
-version = "0.8.0"
+version = "0.9.0"
 license = "MIT"
 author = "Sergio Ibarra-Espinosa"
 maintainer = "zergioibarra@gmail.com"
@@ -29,3 +29,8 @@ main = "check.f90"
 name = "test_write"
 source-dir = "test"
 main = "test_write.f90"
+
+[[test]]
+name = "test_solvers"
+source-dir = "test"
+main = "test_solvers.f90"
