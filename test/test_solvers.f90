@@ -204,20 +204,23 @@ program test_solvers
   end if
 
   ! ------------------------------------------------------------------
-  ! TEST 3b: Low-Rank Woodbury Solver (Truncated 99% Energy)
+  ! TEST 3b: Low-Rank Woodbury Solver (Truncated 90% Energy)
+  !   Note: at 0.99 no mode is dropped for this prior (the smallest B_t
+  !   mode carries 1.05% of the energy, so ks=30, kt=12 => rank = NSTATE).
+  !   The truncation path is therefore exercised at 0.90.
   ! ------------------------------------------------------------------
   cfg = solver_config_t()
   cfg%method          = "low_rank"
   cfg%low_rank_ks     = 0
   cfg%low_rank_kt     = 0
-  cfg%low_rank_energy = 0.99_wp
+  cfg%low_rank_energy = 0.90_wp
   cfg%verbose         = .false.
   call run_inversion_solver(H_mat, B_s, B_t, r_diag, y_obs, y_bg, xa, .true., cfg, res_lr_trunc)
 
   err_x    = maxval(abs(res_lr_trunc%x_post - x_ref))
   err_chi2 = abs(res_lr_trunc%chi2_total - chi2_ref)
   print '(A, ES11.3, A, ES11.3, A, I4, A, I4)', &
-        "  [TEST 3b: lr_99%]     max|dx|=", err_x, ", |dchi2|=", err_chi2, &
+        "  [TEST 3b: lr_90%]     max|dx|=", err_x, ", |dchi2|=", err_chi2, &
         ", rank=", res_lr_trunc%eff_rank, "/", NSTATE
   if (res_lr_trunc%eff_rank >= NSTATE .or. err_x > 5.0e-3_wp .or. err_chi2 > 5.0e-3_wp) then
     error stop "TEST 3b (low_rank truncated) FAILED"
