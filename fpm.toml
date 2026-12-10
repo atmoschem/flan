@@ -11,6 +11,7 @@ dependencies.blas = "*"
 dependencies.stdlib =  { git="https://github.com/fortran-lang/stdlib", branch="stdlib-fpm"}
 dependencies.datetime = { git = "https://github.com/wavebitscientific/datetime-fortran" }
 dependencies.csv-fortran = { git="https://github.com/jacobwilliams/csv-fortran.git" }
+dependencies.toml-f = { git = "https://github.com/toml-f/toml-f" }
 
 [library]
 
@@ -34,3 +35,8 @@ main = "test_write.f90"
 name = "test_solvers"
 source-dir = "test"
 main = "test_solvers.f90"
+
+[[test]]
+name = "test_config"
+source-dir = "test"
+main = "test_config.f90"

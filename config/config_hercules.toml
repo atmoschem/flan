@@ -1,0 +1,17 @@
+# Hercules HPC Denver CO2 example configuration
+
+[input]
+receptor_filename = "/work2/noaa/co2/sibarrae/denver/receptors.csv"
+prior_path        = "/work2/noaa/lpdm/sibarrae/fluxes/vulcan4/co2_denver_nmolm2s1_240.nc"
+prior_name        = "co2_denver_nmolm2s1_240"
+prior_gas         = "co2"
+foot_lat          = "foot1lat"
+foot_lon          = "foot1lon"
+foot_name         = "foot1"
+
+[model]
+add_bg = false
+
+[test]
+run_netcdf_test = true
+netcdf_filename = "my_output_file.nc"

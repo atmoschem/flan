@@ -8,7 +8,7 @@ This document details the **4D Analytical Inversion** system implemented in FLAN
 
 ## 0. Approach Selector (Updated in v0.8.0)
 
-FLAN supports an explicit `approach` selector in the `&inversion_config` namelist:
+FLAN supports an explicit `approach` selector in the `[inversion]` section of its TOML configuration file:
 
 | `approach` | Description | State x | H matrix | x_a default |
 |---|---|---|---|---|
@@ -17,12 +17,11 @@ FLAN supports an explicit `approach` selector in the `&inversion_config` namelis
 | `3d_strato` | Transfer coefficient matrix for SAI/volcanic detection | Emission mass [kg] | footprint (raw) | 0.0 |
 | `tabular_rts` | Exact $O(T m^3)$ Rauch-Tung-Striebel smoother for multi-year tabular receptor-sector CSVs | Scaling factors (`scaling_ar1`) or fluxes (`flux_rw`) | tabular $M \times \text{FC}$ or $K \times \text{FC}$ | 1.0 / $E_1$ |
 
-Usage in `namelists/config.nml` (or pass any custom namelist via `flan path/to/config.nml`):
+Usage in `config/config.toml` (or pass any custom TOML file via `flan path/to/config.toml`):
 
-```
-&inversion_config
-   approach = '3d_strato'
-/
+```toml
+[inversion]
+approach = "3d_strato"
 ```
 
 For `3d_strato`:
@@ -30,13 +29,13 @@ For `3d_strato`:
 - No prior multiplication is applied — H = T directly
 - The state vector x represents emission mass in kg per grid cell
 - Prior x_a defaults to 0 (zero emission prior)
-- See `namelists/config_sai.nml` for a complete SAI inverter configuration
+- See `config/config_sai.toml` for a complete SAI inverter configuration
 
 ---
 
 ## 0b. Modular Inversion Solvers (Added in v0.9.0)
 
-FLAN provides a modular solver engine (`src/inversion_solvers.f90`, `src/kronecker_ops.f90`, `src/lapack_wrappers.f90`) selectable via `solver_method` in `&inversion_config`:
+FLAN provides a modular solver engine (`src/inversion_solvers.f90`, `src/kronecker_ops.f90`, `src/lapack_wrappers.f90`) selectable via `solver_method` in `[inversion]`:
 
 | `solver_method` | Algorithm | Complexity / Memory | Posterior Uncertainty | Best For |
 |---|---|---|---|---|
@@ -45,26 +44,25 @@ FLAN provides a modular solver engine (`src/inversion_solvers.f90`, `src/kroneck
 | `low_rank` | Independent `dsyevd` eigendecompositions of $\mathbf{B}_s, \mathbf{B}_t$ + $r \times r$ Woodbury solve ($r = k_s k_t$) | $O(r^3)$, never forms $\mathbf{S}$ or $\mathbf{U}$ | Exact low-rank diagonal $\text{diag}(\mathbf{U}\mathbf{A}_r^{-1}\mathbf{U}^T)$ + unresolved prior tail | Very large $n_{\text{obs}}$ and smooth prior covariances |
 | `seq_kalman` | Sequential mini-batch Kalman smoother with 5th-order Gaspari-Cohn temporal localization | Linear $O(T)$ in duration, sliding-window memory | Exact sequential Cholesky variance reduction | Long multi-week / multi-month gridded inversions |
 
-### Optional Log-Normal / Non-Negative Flux Transform (`use_lognormal = .true.`)
+### Optional Log-Normal / Non-Negative Flux Transform (`use_lognormal = true`)
 Wraps any of the four linear solvers in a Gauss-Newton MAP loop optimizing $u = \ln(x / x_a)$ with linearized Jacobian $\mathbf{J}_k = \mathbf{H}\,\text{diag}(\mathbf{x}^{(k)})$ so posterior scaling factors remain strictly positive ($x_{\text{post}} = x_a \exp(u) > 0$), mapping posterior uncertainty back via the delta method ($\sigma_x = x_{\text{post}}\sigma_u$).
 
-### Namelist Configuration (`&inversion_config`)
-```fortran
-&inversion_config
-   approach = 'surface_stilt'
-   solver_method = 'cholesky'   ! 'cholesky' | 'pcg' | 'low_rank' | 'seq_kalman'
-   pcg_tol = 1.0e-8             ! PCG relative residual tolerance
-   pcg_max_iter = 500           ! PCG max iterations
-   n_probes = 64                ! Hutchinson probes for PCG uncertainty
-   low_rank_ks = 0              ! Top spatial eigenpairs (0 = auto via low_rank_energy)
-   low_rank_kt = 0              ! Top temporal eigenpairs (0 = auto via low_rank_energy)
-   low_rank_energy = 0.99       ! Cumulative variance threshold for auto low-rank
-   seq_batch_size = 50          ! Mini-batch size for seq_kalman
-   seq_loc_radius = 0.0         ! Localization radius in hours (0 = 3*temp_corr, <0 = unlocalized)
-   use_lognormal = .false.      ! Gauss-Newton log-normal non-negative flux transform
-   gn_max_iter = 10             ! Max Gauss-Newton outer iterations
-   gn_tol = 1.0e-5              ! Gauss-Newton relative step tolerance
-/
+### TOML Configuration (`[inversion]`)
+```toml
+[inversion]
+approach        = "surface_stilt"
+solver_method   = "cholesky"   # "cholesky" | "pcg" | "low_rank" | "seq_kalman"
+pcg_tol         = 1.0e-8       # PCG relative residual tolerance
+pcg_max_iter    = 500          # PCG max iterations
+n_probes        = 64           # Hutchinson probes for PCG uncertainty
+low_rank_ks     = 0            # Top spatial eigenpairs (0 = auto via low_rank_energy)
+low_rank_kt     = 0            # Top temporal eigenpairs (0 = auto via low_rank_energy)
+low_rank_energy = 0.99         # Cumulative variance threshold for auto low-rank
+seq_batch_size  = 50           # Mini-batch size for seq_kalman
+seq_loc_radius  = 0.0          # Localization radius in hours (0 = 3*temp_corr, <0 = unlocalized)
+use_lognormal   = false        # Gauss-Newton log-normal non-negative flux transform
+gn_max_iter     = 10           # Max Gauss-Newton outer iterations
+gn_tol          = 1.0e-5       # Gauss-Newton relative step tolerance
 ```
 
 ## 1. Theoretical Foundation
@@ -123,7 +121,7 @@ FLAN supports **Multi-Component Priors**. You can provide separate files for Ant
 ### Observation Error ($R$ Matrix)
 To handle **Model-Data Mismatch (MDM)**, $R$ is treated as a diagonal matrix where each entry $R_{ii}$ accounts for:
 1.  **Measurement Error**: Instrument precision (read from the 9th column of the CSV).
-2.  **Model/Transport Error**: Uncertainty in wind fields and representation error (set in `config.nml`).
+2.  **Model/Transport Error**: Uncertainty in wind fields and representation error (set in `config/config.toml`).
 
 $$R_{ii} = \sigma_{meas}^2 + \sigma_{transport}^2$$
 
@@ -155,7 +153,7 @@ We define a look-back window (e.g., 10 days) matching the footprint length.
 This effectively propagates information forward, ensuring that today's preliminary estimate becomes tomorrow's refined estimate.
 
 ### Implementation in FLAN
-You can trigger this behavior using the `use_prior_sf` toggle in `config.nml`. 
+You can trigger this behavior using the `use_prior_sf` toggle in `config/config.toml`. 
 - When enabled, the model reads a 3D scaling factor file from a previous run.
 - It performs a **1-step time shift**: the information at Time Index $k$ in Run A becomes the Prior at Time Index $k-1$ in Run B. 
 - The very last time step in the new window (the new data) is initialized with the standard prior of **1.0**.

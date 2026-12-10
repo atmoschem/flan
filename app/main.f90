@@ -7,76 +7,14 @@ program main
        example_csv_reader, logical_to_string, write_1d_text
   use tabular_driver, only: run_tabular_rts_inversion
   use inversion_solvers, only: solver_config_t, solver_result_t, run_inversion_solver
+  use config_mod, only: flan_config_t, load_flan_config, to_solver_config
 
   implicit none
 
-  integer :: ios, i, j
-  character(len=512) :: config_file = "namelists/config.nml"
-
-  ! --- Namelist Variables (with defaults) ---
-  logical :: run_netcdf_test   = .false.
-  logical :: add_bg            = .true.
-  character(len=256) :: netcdf_filename       = "matrix_data.nc"
-  character(len=256) :: hsp_output_file       = "hsp/hsp_output.txt"
-  real(wp) :: obs_err_sd                      = 1.0_wp
-  real(wp) :: model_err_sd                    = 1.0_wp
-  real(wp) :: prior_err_sd                    = 0.5_wp
-  real(wp) :: spatial_correlation_len         = 50.0_wp ! km
-  real(wp) :: vertical_correlation_len        = 1.0_wp  ! grid levels (for 4D 3d_strato)
-  real(wp) :: temporal_correlation_len        = 12.0_wp ! hours
-  integer  :: time_resolution_hours           = 3
-  character(len=256) :: sf_filename           = "nc/scaling_factors.nc"
-  character(len=256) :: sf_3d_filename        = "nc/scaling_factors_3d.nc"
-  character(len=256) :: post_flux_filename    = "nc/posterior_flux.nc"
-  character(len=256) :: post_unc_3d_filename  = "posterior_uncertainty.nc"
-  character(len=256) :: post_unc_2d_filename  = "nc/posterior_uncertainty_2d.nc"
-  character(len=256) :: receptor_filename     = "receptors.csv"
-  character(len=256) :: foot_lat              = "foot1lat"
-  character(len=256) :: foot_lon              = "foot1lon"
-  character(len=256) :: foot_name             = "foot1"
-  character(len=256) :: prior_path            = "prior_anthro.nc"
-  character(len=256) :: prior_name            = "anthro"
-  character(len=256) :: prior_natural_path    = ""
-  character(len=256) :: prior_natural_name    = ""
-  character(len=256) :: prior_gas             = "gas"
-  character(len=32)  :: coord_units           = "degrees"
-  logical            :: use_prior_sf          = .false.
-  character(len=256) :: prior_sf_path         = "nc/scaling_factors_3d.nc"
-  character(len=32)  :: approach              = "surface_stilt" ! 'surface_stilt' | 'surface_hysplit' | '3d_strato' | 'tabular_rts'
-  integer            :: surface_layer_index   = 1
-
-  ! --- Modular Solver Namelist Variables (&inversion_config) ---
-  character(len=32)  :: solver_method         = "cholesky"      ! 'cholesky' | 'pcg' | 'low_rank' | 'seq_kalman'
-  real(wp)           :: pcg_tol               = 1.0e-8_wp
-  integer            :: pcg_max_iter          = 500
-  integer            :: n_probes              = 64
-  integer            :: low_rank_ks           = 0
-  integer            :: low_rank_kt           = 0
-  real(wp)           :: low_rank_energy       = 0.99_wp
-  integer            :: seq_batch_size        = 50
-  real(wp)           :: seq_loc_radius        = 0.0_wp
-  logical            :: use_lognormal         = .false.
-  integer            :: gn_max_iter           = 10
-  real(wp)           :: gn_tol                = 1.0e-5_wp
-
-  ! --- Tabular RTS Namelist Variables (approach = 'tabular_rts') ---
-  character(len=512) :: tabular_csv           = ""
-  character(len=512) :: fc_csv                = ""
-  character(len=64)  :: fc_col                = "FC_POH"
-  character(len=512) :: hq_params_csv         = ""
-  character(len=64)  :: obs_prefix            = "pm25_EE"
-  character(len=256) :: receptor_list         = "CNA,EBO,IND,LFL,LCO,PUD,PAL,POH"
-  character(len=256) :: sector_list           = "NE,NO,SO,SE"
-  real(wp)           :: prior_unit_scale      = 1.0e-6_wp
-  logical            :: drop_feb29            = .true.
-  character(len=32)  :: state_mode            = "scaling_ar1" ! 'scaling_ar1' (FLAN) | 'flux_rw' (Fixed-Init KFAS)
-  real(wp)           :: obs_rel_err           = 0.0_wp
-  logical            :: auto_calibrate_chi2   = .false.
-  logical            :: use_bias_state        = .false.
-  real(wp)           :: phi_bias              = 0.77_wp
-  real(wp)           :: bias_err_sd           = 1.0_wp
-  character(len=512) :: output_dir            = "."
-  character(len=128) :: run_tag               = "flan_run"
+  integer :: i, j
+  character(len=512) :: config_file = "config/config.toml"
+  type(flan_config_t) :: cfg
+  character(len=:), allocatable :: cfg_err
 
   ! --- Gridded Inversion Arrays ---
   real(wp), dimension(:,:,:),   allocatable :: foot_in
@@ -104,23 +42,7 @@ program main
   integer, dimension(:), allocatable :: receptor_year, receptor_month, receptor_day, &
                                         receptor_hour, receptor_minute, receptor_second
 
-  namelist /input_config/ receptor_filename, prior_path, prior_name, prior_gas, &
-       prior_natural_path, prior_natural_name, foot_lat, foot_lon, foot_name
-  namelist /output_config/ hsp_output_file, sf_filename, sf_3d_filename, &
-       post_flux_filename, post_unc_3d_filename, post_unc_2d_filename
-  namelist /model_config/ add_bg, obs_err_sd, model_err_sd, prior_err_sd, &
-       spatial_correlation_len, vertical_correlation_len, temporal_correlation_len, &
-       time_resolution_hours, coord_units, use_prior_sf, prior_sf_path, surface_layer_index
-  namelist /inversion_config/ approach, solver_method, pcg_tol, pcg_max_iter, &
-       n_probes, low_rank_ks, low_rank_kt, low_rank_energy, &
-       seq_batch_size, seq_loc_radius, use_lognormal, gn_max_iter, gn_tol
-  namelist /tabular_config/ tabular_csv, fc_csv, fc_col, hq_params_csv, &
-       obs_prefix, receptor_list, sector_list, prior_unit_scale, drop_feb29, &
-       state_mode, obs_rel_err, auto_calibrate_chi2, use_bias_state, &
-       phi_bias, bias_err_sd, output_dir, run_tag
-  namelist /test_config/ run_netcdf_test, netcdf_filename
-
-  ! Optional CLI argument for custom namelist path
+  ! Optional CLI argument for custom TOML config path
   if (command_argument_count() >= 1) then
     call get_command_argument(1, config_file)
   end if
@@ -128,57 +50,44 @@ program main
   print *, "---------------------------------------------------"
   print *, "Reading configuration from '" // trim(config_file) // "'..."
 
-  open(unit=10, file=trim(config_file), status="old", action="read", iostat=ios)
-  if (ios /= 0) then
-    print *, "ERROR: Could not open namelist file: " // trim(config_file)
+  call load_flan_config(trim(config_file), cfg, cfg_err)
+  if (allocated(cfg_err)) then
+    print *, "ERROR: " // cfg_err
     stop 1
   end if
 
-  read(unit=10, nml=input_config, iostat=ios)
-  rewind(10)
-  read(unit=10, nml=output_config, iostat=ios)
-  rewind(10)
-  read(unit=10, nml=model_config, iostat=ios)
-  rewind(10)
-  read(unit=10, nml=test_config, iostat=ios)
-  rewind(10)
-  read(unit=10, nml=inversion_config, iostat=ios)
-  rewind(10)
-  read(unit=10, nml=tabular_config, iostat=ios)
-  close(10)
-
-  print *, "inversion_config: approach: " // trim(approach)
-  print *, "inversion_config: solver_method: " // trim(solver_method)
-  print *, "inversion_config: use_lognormal: " // logical_to_string(use_lognormal)
+  print *, "inversion: approach: " // trim(cfg%approach)
+  print *, "inversion: solver_method: " // trim(cfg%solver_method)
+  print *, "inversion: use_lognormal: " // logical_to_string(cfg%use_lognormal)
 
   ! ==================== BRANCH 1: TABULAR RTS MODE ====================
-  if (trim(approach) == 'tabular_rts') then
+  if (trim(cfg%approach) == 'tabular_rts') then
     call run_tabular_rts_inversion( &
-        tabular_csv, fc_csv, fc_col, hq_params_csv, &
-        obs_prefix, receptor_list, sector_list, &
-        prior_unit_scale, drop_feb29, &
-        state_mode, prior_err_sd, temporal_correlation_len, time_resolution_hours, &
-        obs_err_sd, model_err_sd, obs_rel_err, auto_calibrate_chi2, &
-        use_bias_state, phi_bias, bias_err_sd, &
-        output_dir, run_tag)
+        cfg%tabular_csv, cfg%fc_csv, cfg%fc_col, cfg%hq_params_csv, &
+        cfg%obs_prefix, cfg%receptor_list, cfg%sector_list, &
+        cfg%prior_unit_scale, cfg%drop_feb29, &
+        cfg%state_mode, cfg%prior_err_sd, cfg%temporal_correlation_len, cfg%time_resolution_hours, &
+        cfg%obs_err_sd, cfg%model_err_sd, cfg%obs_rel_err, cfg%auto_calibrate_chi2, &
+        cfg%use_bias_state, cfg%phi_bias, cfg%bias_err_sd, &
+        cfg%output_dir, cfg%run_tag)
     stop 0
   end if
 
   ! ==================== BRANCH 2: GRIDDED 3D/4D MODES ====================
-  print *, "input_config: receptor: " // trim(receptor_filename)
-  print *, "input_config: prior: " // trim(prior_path)
-  print *, "model_config: add_bg: " // logical_to_string(add_bg)
-  print *, "model_config: spatial_corr: ", spatial_correlation_len
-  print *, "model_config: temp_corr: ", temporal_correlation_len
-  print *, "model_config: time_res_hours: ", time_resolution_hours
-  print *, "model_config: coord_units: ", trim(coord_units)
-  print *, "model_config: surface_layer_index: ", surface_layer_index
-  print *, "model_config: use_prior_sf: ", use_prior_sf
-  if (use_prior_sf) print *, "model_config: prior_sf_path: ", trim(prior_sf_path)
+  print *, "input: receptor: " // trim(cfg%receptor_filename)
+  print *, "input: prior: " // trim(cfg%prior_path)
+  print *, "model: add_bg: " // logical_to_string(cfg%add_bg)
+  print *, "model: spatial_corr: ", cfg%spatial_correlation_len
+  print *, "model: temp_corr: ", cfg%temporal_correlation_len
+  print *, "model: time_res_hours: ", cfg%time_resolution_hours
+  print *, "model: coord_units: ", trim(cfg%coord_units)
+  print *, "model: surface_layer_index: ", cfg%surface_layer_index
+  print *, "model: use_prior_sf: ", cfg%use_prior_sf
+  if (cfg%use_prior_sf) print *, "model: prior_sf_path: ", trim(cfg%prior_sf_path)
 
-  if (trim(coord_units) == 'meters') then
+  if (trim(cfg%coord_units) == 'meters') then
     print *, " !!! WARNING: 'meters' selected. Coords in NetCDF MUST be in METERS. Euclidean distance will be used. !!!"
-  else if (trim(coord_units) == 'degrees') then
+  else if (trim(cfg%coord_units) == 'degrees') then
     print *, " >>> 'degrees' selected. Haversine distance will be used. <<<"
   else
     print *, " ERROR: Invalid coord_units. Use 'degrees' or 'meters'."
@@ -187,7 +96,7 @@ program main
   print *, "---------------------------------------------------"
 
   ! 2 --- Receptors ---
-  call example_csv_reader(receptor_filename, &
+  call example_csv_reader(cfg%receptor_filename, &
                           receptor_year, receptor_month, receptor_day, &
                           receptor_hour, receptor_minute, receptor_second, &
                           receptor_path, receptor_gas, receptor_bg, receptor_err)
@@ -196,15 +105,15 @@ program main
 
   ! 3 --- Priors ---
   print *, "Reading prior components..."
-  call read_3d_netcdf(prior_path, prior_in, prior_name)
+  call read_3d_netcdf(cfg%prior_path, prior_in, cfg%prior_name)
   print *, "Anthro Prior dimensions (lon, lat, time): ", shape(prior_in)
   print *, "Anthro Prior sum: ", sum(prior_in)
 
-  if (trim(prior_natural_path) /= "" .and. trim(prior_natural_path) /= "none") then
-    print *, "Reading natural prior component: ", trim(prior_natural_path)
+  if (trim(cfg%prior_natural_path) /= "" .and. trim(cfg%prior_natural_path) /= "none") then
+    print *, "Reading natural prior component: ", trim(cfg%prior_natural_path)
     block
       real(wp), dimension(:,:,:), allocatable :: prior_natural
-      call read_3d_netcdf(prior_natural_path, prior_natural, prior_natural_name)
+      call read_3d_netcdf(cfg%prior_natural_path, prior_natural, cfg%prior_natural_name)
       if (any(shape(prior_natural) /= shape(prior_in))) then
         print *, "ERROR: Natural prior dimensions mismatch!"
         stop 1
@@ -222,12 +131,12 @@ program main
   allocate(hsp(n_obs))
   hsp = 0.0_wp
 
-  call inquire_ndims(trim(receptor_path(1)), foot_name, foot_ndims)
+  call inquire_ndims(trim(receptor_path(1)), cfg%foot_name, foot_ndims)
   print *, "Footprint dimensionality: ", foot_ndims
 
   n_alt = 1
   if (foot_ndims == 4) then
-    call read_4d_netcdf(trim(receptor_path(1)), foot_in_4d, foot_name)
+    call read_4d_netcdf(trim(receptor_path(1)), foot_in_4d, cfg%foot_name)
     nx = size(foot_in_4d, 1)
     ny = size(foot_in_4d, 2)
     n_alt = size(foot_in_4d, 3)
@@ -235,7 +144,7 @@ program main
     print *, "  4D mode: nx=", nx, ", ny=", ny, ", n_alt=", n_alt, ", n_time_blocks=", n_time_blocks
     deallocate(foot_in_4d)
   else if (foot_ndims == 3) then
-    call read_3d_netcdf(trim(receptor_path(1)), foot_in, foot_name)
+    call read_3d_netcdf(trim(receptor_path(1)), foot_in, cfg%foot_name)
     nx = size(foot_in, 1)
     ny = size(foot_in, 2)
     n_time_blocks = size(foot_in, 3)
@@ -246,7 +155,7 @@ program main
     stop 1
   end if
 
-  if (trim(approach) == '3d_strato') then
+  if (trim(cfg%approach) == '3d_strato') then
     n_horiz = nx * ny
     n_grid  = n_horiz * n_alt
     print *, "  3d_strato: n_grid = ", n_grid, " (", nx, "x", ny, "x", n_alt, ")"
@@ -258,7 +167,7 @@ program main
     n_alt   = 1
     n_time_blocks = size(prior_in, 3)
     if (foot_ndims == 4) then
-      print *, "  4D surface mode: will extract z-layer ", surface_layer_index
+      print *, "  4D surface mode: will extract z-layer ", cfg%surface_layer_index
     end if
   end if
 
@@ -273,13 +182,13 @@ program main
 
   ! Initialize prior state vector xa
   allocate(xa(n_state))
-  if (use_prior_sf .and. trim(prior_sf_path) /= "" .and. trim(approach) /= '3d_strato') then
-    print *, "   > Loading prior scaling factors (Restart Mode) from: ", trim(prior_sf_path)
+  if (cfg%use_prior_sf .and. trim(cfg%prior_sf_path) /= "" .and. trim(cfg%approach) /= '3d_strato') then
+    print *, "   > Loading prior scaling factors (Restart Mode) from: ", trim(cfg%prior_sf_path)
     block
       real(wp), allocatable :: sf_old(:,:,:)
       integer :: t
       allocate(sf_old(nx, ny, n_time_blocks))
-      call read_3d_netcdf(prior_sf_path, sf_old, "scaling_factors")
+      call read_3d_netcdf(cfg%prior_sf_path, sf_old, "scaling_factors")
       do t = 1, n_time_blocks - 1
         sf_old(:,:,t) = sf_old(:,:,t+1)
       end do
@@ -288,7 +197,7 @@ program main
       deallocate(sf_old)
     end block
   else
-    if (trim(approach) == '3d_strato') then
+    if (trim(cfg%approach) == '3d_strato') then
       xa = 0.0_wp
     else
       xa = 1.0_wp
@@ -301,14 +210,14 @@ program main
   print *, "--- Step 1: Processing Footprints (Constructing H) ---"
   do i = 1, n_obs
     print *, "Processing footprint ", i, " : ", trim(receptor_path(i))
-    call inquire_ndims(trim(receptor_path(i)), foot_name, foot_ndims)
+    call inquire_ndims(trim(receptor_path(i)), cfg%foot_name, foot_ndims)
 
     if (foot_ndims == 4) then
-      call read_4d_netcdf(trim(receptor_path(i)), foot_in_4d, foot_name)
-      call read_1d_netcdf(trim(receptor_path(i)), lats, foot_lat)
-      call read_1d_netcdf(trim(receptor_path(i)), lons, foot_lon)
+      call read_4d_netcdf(trim(receptor_path(i)), foot_in_4d, cfg%foot_name)
+      call read_1d_netcdf(trim(receptor_path(i)), lats, cfg%foot_lat)
+      call read_1d_netcdf(trim(receptor_path(i)), lons, cfg%foot_lon)
 
-      select case(trim(approach))
+      select case(trim(cfg%approach))
       case('3d_strato')
         if (size(foot_in_4d) /= n_state) then
           print *, "ERROR: 4D footprint size mismatch with state vector!"
@@ -318,7 +227,7 @@ program main
       case default
         if (allocated(foot_in)) deallocate(foot_in)
         allocate(foot_in(size(foot_in_4d,1), size(foot_in_4d,2), size(foot_in_4d,4)))
-        foot_in(:,:,:) = foot_in_4d(:,:,surface_layer_index,:)
+        foot_in(:,:,:) = foot_in_4d(:,:,cfg%surface_layer_index,:)
         if (any(shape(foot_in) /= shape(prior_in))) then
           print *, "ERROR: Dimension mismatch between Footprint and Prior!"
           stop 1
@@ -328,16 +237,16 @@ program main
       deallocate(foot_in_4d)
 
     else if (foot_ndims == 3) then
-      call read_3d_netcdf(trim(receptor_path(i)), foot_in, foot_name)
-      call read_1d_netcdf(trim(receptor_path(i)), lats, foot_lat)
-      call read_1d_netcdf(trim(receptor_path(i)), lons, foot_lon)
+      call read_3d_netcdf(trim(receptor_path(i)), foot_in, cfg%foot_name)
+      call read_1d_netcdf(trim(receptor_path(i)), lats, cfg%foot_lat)
+      call read_1d_netcdf(trim(receptor_path(i)), lons, cfg%foot_lon)
 
-      if (trim(approach) /= '3d_strato' .and. any(shape(foot_in) /= shape(prior_in))) then
+      if (trim(cfg%approach) /= '3d_strato' .and. any(shape(foot_in) /= shape(prior_in))) then
         print *, "ERROR: Dimension mismatch between Footprint and Prior!"
         stop 1
       end if
 
-      select case(trim(approach))
+      select case(trim(cfg%approach))
       case('3d_strato')
         h_mat(i, :) = reshape(foot_in, [n_state])
       case default
@@ -353,21 +262,21 @@ program main
 
   print *, "H matrix dimensions (n_obs, n_state): ", shape(h_mat)
   print *, "--- Step 2: Calculating Modeled Enhancements (HSP) ---"
-  print *, "Enhancements " // trim(prior_gas) // " (ppb)"
+  print *, "Enhancements " // trim(cfg%prior_gas) // " (ppb)"
   do i = 1, n_obs
     write(*, '(I4, A, F15.5)') i, " : ", hsp(i)
   end do
 
   print *, "---------------------------------------------------"
-  if (add_bg) then
+  if (cfg%add_bg) then
     print *, 'Adding background'
     hsp = hsp + receptor_bg
   else
     print *, "Skipping background."
   end if
 
-  print *, "Writing hsp to: " // trim(hsp_output_file)
-  call write_1d_text(hsp_output_file, hsp)
+  print *, "Writing hsp to: " // trim(cfg%hsp_output_file)
+  call write_1d_text(cfg%hsp_output_file, hsp)
 
   ! 5b Variance Matrix R (FIXED: properly falls back to obs_err_sd if CSV error <= 0)
   print *, "---------------------------------------------------"
@@ -377,9 +286,9 @@ program main
     if (receptor_err(i) > 0.0_wp .and. receptor_err(i) == receptor_err(i)) then
       obs_sd_i = receptor_err(i)
     else
-      obs_sd_i = obs_err_sd
+      obs_sd_i = cfg%obs_err_sd
     end if
-    r_diag(i) = obs_sd_i**2 + model_err_sd**2
+    r_diag(i) = obs_sd_i**2 + cfg%model_err_sd**2
   end do
   print *, "R diagonal length (n_obs): ", n_obs
   print *, "R diagonal (first 5 elements): ", r_diag(1:min(5, n_obs))
@@ -395,7 +304,7 @@ program main
   print *, "   > Building Temporal Covariance (B_t)..."
   do i = 1, n_time_blocks
     do j = 1, n_time_blocks
-      B_t(i, j) = exp(-1.0_wp * abs(i - j) * real(time_resolution_hours, wp) / temporal_correlation_len)
+      B_t(i, j) = exp(-1.0_wp * abs(i - j) * real(cfg%time_resolution_hours, wp) / cfg%temporal_correlation_len)
     end do
   end do
 
@@ -413,7 +322,7 @@ program main
       iy2    = h_idx2 / nx + 1
       ix2    = mod(h_idx2, nx) + 1
 
-      if (trim(coord_units) == 'degrees') then
+      if (trim(cfg%coord_units) == 'degrees') then
         block
           real(wp) :: lat1, lat2, dlat, dlon, a, c
           real(wp), parameter :: PI = 3.141592653589793_wp
@@ -433,36 +342,22 @@ program main
       end if
 
       dz = abs(real(iz1 - iz2, wp))
-      if (n_alt > 1 .and. vertical_correlation_len > 0.0_wp) then
-        B_s(i, j) = (prior_err_sd**2) * exp(-d_km / spatial_correlation_len) * &
-                    exp(-dz / vertical_correlation_len)
+      if (n_alt > 1 .and. cfg%vertical_correlation_len > 0.0_wp) then
+        B_s(i, j) = (cfg%prior_err_sd**2) * exp(-d_km / cfg%spatial_correlation_len) * &
+                    exp(-dz / cfg%vertical_correlation_len)
       else if (n_alt > 1) then
-        B_s(i, j) = merge((prior_err_sd**2) * exp(-d_km / spatial_correlation_len), 0.0_wp, iz1 == iz2)
+        B_s(i, j) = merge((cfg%prior_err_sd**2) * exp(-d_km / cfg%spatial_correlation_len), 0.0_wp, iz1 == iz2)
       else
-        B_s(i, j) = (prior_err_sd**2) * exp(-d_km / spatial_correlation_len)
+        B_s(i, j) = (cfg%prior_err_sd**2) * exp(-d_km / cfg%spatial_correlation_len)
       end if
     end do
   end do
 
   ! 5c Modular Inversion Solver
-  solver_cfg%method          = solver_method
-  solver_cfg%pcg_tol         = pcg_tol
-  solver_cfg%pcg_max_iter    = pcg_max_iter
-  solver_cfg%n_probes        = n_probes
-  solver_cfg%low_rank_ks     = low_rank_ks
-  solver_cfg%low_rank_kt     = low_rank_kt
-  solver_cfg%low_rank_energy = low_rank_energy
-  solver_cfg%seq_batch_size  = seq_batch_size
-  solver_cfg%seq_loc_radius  = seq_loc_radius
-  solver_cfg%temp_corr_len   = temporal_correlation_len
-  solver_cfg%time_res_hours  = time_resolution_hours
-  solver_cfg%use_lognormal   = use_lognormal
-  solver_cfg%gn_max_iter     = gn_max_iter
-  solver_cfg%gn_tol          = gn_tol
-  solver_cfg%verbose         = .true.
+  solver_cfg = to_solver_config(cfg, verbose=.true.)
 
-  print *, "--- Step 3-5: Running Modular Inversion Solver (" // trim(solver_method) // ") ---"
-  call run_inversion_solver(h_mat, B_s, B_t, r_diag, receptor_gas, receptor_bg, xa, add_bg, &
+  print *, "--- Step 3-5: Running Modular Inversion Solver (" // trim(cfg%solver_method) // ") ---"
+  call run_inversion_solver(h_mat, B_s, B_t, r_diag, receptor_gas, receptor_bg, xa, cfg%add_bg, &
                             solver_cfg, solver_res)
 
   allocate(x_post(n_state), post_var(n_state), post_sd(n_state))
@@ -478,35 +373,35 @@ program main
   print *, "---------------------------------------------------"
   print *, "Saving posterior outputs..."
 
-  if (trim(approach) == '3d_strato' .and. n_alt > 1) then
+  if (trim(cfg%approach) == '3d_strato' .and. n_alt > 1) then
     allocate(state_4d(nx, ny, n_alt, n_time_blocks))
     state_4d = reshape(x_post, shape(state_4d))
-    print *, "Writing 4D posterior emission mass to: " // trim(post_flux_filename)
-    call write_4d_netcdf(post_flux_filename, state_4d, prior_gas)
+    print *, "Writing 4D posterior emission mass to: " // trim(cfg%post_flux_filename)
+    call write_4d_netcdf(cfg%post_flux_filename, state_4d, cfg%prior_gas)
 
     allocate(sf_map(nx, ny))
     sf_map = sum(sum(state_4d, dim=4), dim=3)
-    print *, "Writing 2D column-integrated emission mass to: " // trim(sf_filename)
-    call write_2d_netcdf(sf_filename, sf_map, prior_gas)
+    print *, "Writing 2D column-integrated emission mass to: " // trim(cfg%sf_filename)
+    call write_2d_netcdf(cfg%sf_filename, sf_map, cfg%prior_gas)
   else
     allocate(sf_map_3d(nx, ny, n_time_blocks))
     sf_map_3d = reshape(x_post, shape(sf_map_3d))
 
-    if (trim(approach) == '3d_strato') then
-      print *, "Writing 3D posterior emission mass to: " // trim(post_flux_filename)
-      call write_3d_netcdf(post_flux_filename, sf_map_3d, prior_gas)
+    if (trim(cfg%approach) == '3d_strato') then
+      print *, "Writing 3D posterior emission mass to: " // trim(cfg%post_flux_filename)
+      call write_3d_netcdf(cfg%post_flux_filename, sf_map_3d, cfg%prior_gas)
       allocate(sf_map(nx, ny))
       sf_map = sum(sf_map_3d, dim=3)
-      print *, "Writing 2D time-integrated emission mass to: " // trim(sf_filename)
-      call write_2d_netcdf(sf_filename, sf_map, prior_gas)
+      print *, "Writing 2D time-integrated emission mass to: " // trim(cfg%sf_filename)
+      call write_2d_netcdf(cfg%sf_filename, sf_map, cfg%prior_gas)
     else
-      print *, "Writing 3D scaling factors to: " // trim(sf_3d_filename)
-      call write_3d_netcdf(sf_3d_filename, sf_map_3d, "scaling_factors")
+      print *, "Writing 3D scaling factors to: " // trim(cfg%sf_3d_filename)
+      call write_3d_netcdf(cfg%sf_3d_filename, sf_map_3d, "scaling_factors")
 
       allocate(sf_map(nx, ny))
       sf_map = sum(sf_map_3d, dim=3) / real(n_time_blocks, wp)
-      print *, "Writing 2D scaling factors to: " // trim(sf_filename)
-      call write_2d_netcdf(sf_filename, sf_map, "scaling_factors")
+      print *, "Writing 2D scaling factors to: " // trim(cfg%sf_filename)
+      call write_2d_netcdf(cfg%sf_filename, sf_map, "scaling_factors")
 
       n_time = size(prior_in, 3)
       allocate(post_flux(nx, ny, n_time))
@@ -515,8 +410,8 @@ program main
         post_flux(:, :, i) = prior_in(:, :, i) * sf_map_3d(:, :, i)
       end do
       print *, "Average posterior flux: ", sum(post_flux) / real(size(post_flux), wp)
-      print *, "Writing posterior flux to: " // trim(post_flux_filename)
-      call write_3d_netcdf(post_flux_filename, post_flux, prior_gas)
+      print *, "Writing posterior flux to: " // trim(cfg%post_flux_filename)
+      call write_3d_netcdf(cfg%post_flux_filename, post_flux, cfg%prior_gas)
     end if
   end if
 
@@ -524,28 +419,28 @@ program main
   print *, "---------------------------------------------------"
   print *, "Saving Posterior Uncertainty..."
   print *, "Posterior SD range: ", minval(post_sd), maxval(post_sd)
-  print *, "Prior SD was: ", prior_err_sd
+  print *, "Prior SD was: ", cfg%prior_err_sd
 
-  if (trim(approach) == '3d_strato' .and. n_alt > 1) then
+  if (trim(cfg%approach) == '3d_strato' .and. n_alt > 1) then
     allocate(post_sd_4d(nx, ny, n_alt, n_time_blocks))
     post_sd_4d = reshape(post_sd, shape(post_sd_4d))
-    print *, "Writing 4D posterior uncertainty to: " // trim(post_unc_3d_filename)
-    call write_4d_netcdf(post_unc_3d_filename, post_sd_4d, "posterior_uncertainty")
+    print *, "Writing 4D posterior uncertainty to: " // trim(cfg%post_unc_3d_filename)
+    call write_4d_netcdf(cfg%post_unc_3d_filename, post_sd_4d, "posterior_uncertainty")
     if (allocated(sf_map)) deallocate(sf_map)
     allocate(sf_map(nx, ny))
     sf_map = sum(sum(post_sd_4d, dim=4), dim=3) / real(n_alt * n_time_blocks, wp)
-    print *, "Writing 2D average posterior uncertainty to: " // trim(post_unc_2d_filename)
-    call write_2d_netcdf(post_unc_2d_filename, sf_map, "posterior_uncertainty")
+    print *, "Writing 2D average posterior uncertainty to: " // trim(cfg%post_unc_2d_filename)
+    call write_2d_netcdf(cfg%post_unc_2d_filename, sf_map, "posterior_uncertainty")
   else
     allocate(post_sd_3d(nx, ny, n_time_blocks))
     post_sd_3d = reshape(post_sd, shape(post_sd_3d))
-    print *, "Writing 3D posterior uncertainty to: " // trim(post_unc_3d_filename)
-    call write_3d_netcdf(post_unc_3d_filename, post_sd_3d, "posterior_uncertainty")
+    print *, "Writing 3D posterior uncertainty to: " // trim(cfg%post_unc_3d_filename)
+    call write_3d_netcdf(cfg%post_unc_3d_filename, post_sd_3d, "posterior_uncertainty")
     if (allocated(sf_map)) deallocate(sf_map)
     allocate(sf_map(nx, ny))
     sf_map = sum(post_sd_3d, dim=3) / real(n_time_blocks, wp)
-    print *, "Writing 2D average posterior uncertainty to: " // trim(post_unc_2d_filename)
-    call write_2d_netcdf(post_unc_2d_filename, sf_map, "posterior_uncertainty")
+    print *, "Writing 2D average posterior uncertainty to: " // trim(cfg%post_unc_2d_filename)
+    call write_2d_netcdf(cfg%post_unc_2d_filename, sf_map, "posterior_uncertainty")
   end if
 
   ! --- Step 7: Chi-Square Diagnostic (computed by modular inversion solver) ---

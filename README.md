@@ -22,12 +22,14 @@ see [fpm.toml]()
 - blas
 - stdlib =  https://github.com/fortran-lang/stdlib
 - csv-fortran = https://github.com/jacobwilliams/csv-fortran.git
+- toml-f = https://github.com/toml-f/toml-f
 
 fpm will find libraries in teh system such as openblas, netcdf, df5 and openmp.
 Also, it will download and compile 
 
 - stdlib
 - csv-fortran, to read csv files
+- toml-f, to read TOML configuration files (`config/config.toml`)
 
 ## Installation
 
@@ -269,14 +271,14 @@ fpm run
  found blas package: openblas
 Project is up to date
  ---------------------------------------------------
- Reading configuration from 'namelists/config.nml'...
- input_config: receptor: receptors/receptor_1h.csv
- input_config: prior: /media/sergio/ext6/noaa/co2_nmolm2s_denver_240.nc
- model_config: add_bg: true 
- model_config: spatial_corr:    50.000000000000000     
- model_config: temp_corr:    12.000000000000000     
- model_config: time_res_hours:            3
-  model_config: coord_units: degrees
+ Reading configuration from 'config/config.toml'...
+ input: receptor: receptors/receptor_1h.csv
+ input: prior: /media/sergio/ext6/noaa/co2_nmolm2s_denver_240.nc
+ model: add_bg: true 
+ model: spatial_corr:    50.000000000000000     
+ model: temp_corr:    12.000000000000000     
+ model: time_res_hours:            3
+  model: coord_units: degrees
   >>> 'degrees' selected. Haversine distance will be used. <<<
  ---------------------------------------------------
  Reading CSV file: receptors/receptor_1h.csv
